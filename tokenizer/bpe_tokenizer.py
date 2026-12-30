@@ -5,7 +5,7 @@ from tokenizers import Tokenizer, models, trainers, pre_tokenizers, decoders
 CORPUS_DIR = Path("data/steinbeck_texts")
 OUTPUT_PATH = "tokenizer/tokenizer.json"
 
-VOCAB_SIZE = 8000 # generally in 2k-16k range for small media corpus
+VOCAB_SIZE = 2000 # generally in 2k-16k range for small media corpus
 
 # 1: Initialize BPE Model
 tokenizer = Tokenizer(
