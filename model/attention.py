@@ -1,49 +1,66 @@
+import math
 import torch
 import torch.nn as nn
-import math
 
-def sinusoidal_encoding(seq_len, d_model): # for positional encodings
-    pe = torch.zeros(seq_len, d_model)
 
-    positions = torch.arange(seq_len).unsqueeze(1)
-
+def sinusoidal_encoding(seq_len: int, d_model: int, device=None, dtype=None) -> torch.Tensor:
+    """Return (seq_len, d_model) sinusoidal positional encodings."""
+    pe = torch.zeros(seq_len, d_model, device=device, dtype=dtype)
+    positions = torch.arange(seq_len, device=device, dtype=dtype).unsqueeze(1)
     div_term = torch.exp(
-        torch.arange(0, d_model, 2) * 
-        (-math.log(10000.0) / d_model)
+        torch.arange(0, d_model, 2, device=device, dtype=dtype)
+        * (-math.log(10000.0) / d_model)
     )
-
     pe[:, 0::2] = torch.sin(positions * div_term)
     pe[:, 1::2] = torch.cos(positions * div_term)
-
     return pe
 
-# TODO: Eventually implement RoPE (takes pairs of tokens into account)
 
 class SelfAttention(nn.Module):
-    def __init__(self, d_model):
+    """Single-head causal self-attention.
+
+    Input:  (B, T, D)
+    Output: (B, T, D)
+    """
+
+    def __init__(self, d_model: int, dropout: float = 0.0):
         super().__init__()
-        self.W_Q = nn.Linear(d_model, d_model)
-        self.W_K = nn.Linear(d_model, d_model)
-        self.W_V = nn.Linear(d_model, d_model)
+        self.d_model = d_model
+        self.q_proj = nn.Linear(d_model, d_model)
+        self.k_proj = nn.Linear(d_model, d_model)
+        self.v_proj = nn.Linear(d_model, d_model)
+        self.out_proj = nn.Linear(d_model, d_model)
         # (d_model, d_model) weights
         # (d_model,) biases
         # operates only on last dim of input
 
-    def forward(self, x):
-        Q = self.W_Q
-        K = self.W_K
-        V = self.W_V
+        # separate dropouts for attention and residual output
+        self.attn_dropout = nn.Dropout(dropout)
+        self.resid_dropout = nn.Dropout(dropout)
 
-        scores = (Q @ K.transpose(-2, 1)) / math.sqrt(x.size(-1))
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B, T, D = x.shape
 
-        # upper triangular mask (diagonal set to 0)
-        mask = torch.triu(torch.ones(x.size(1), x.size(1), device=x.device, dtype=torch.bool), diagonal=1)
-        scores = scores.masked_fill(mask, float("-inf"))
-        attn = torch.softmax(scores, dim=1)
-        return attn @ V
+        Q = self.q_proj(x)  # (B, T, D)
+        K = self.k_proj(x)  # (B, T, D)
+        V = self.v_proj(x)  # (B, T, D)
+        
 
-        # XW_^T will have shapes of (batch_size_of_seqs, tokens_per_seq, d_model)
-        # (B, T, d_model)
-        # at inference, apply self-attention to T tokens
-        # (B = 1, T = context window) at inference
+        # Scaled dot-product attention scores: (B, T, T)
+        scores = (Q @ K.transpose(-2, -1)) / math.sqrt(D)
 
+        # Causal mask: prevent attending to future positions.
+        # Only keeps attention scores above diagonal
+        causal_mask = torch.triu(
+            torch.ones(T, T, device=x.device, dtype=torch.bool), diagonal=1
+        )
+        scores = scores.masked_fill(causal_mask, float("-inf"))
+
+        # softmax along last axis (normalizes over keys)
+        attn = torch.softmax(scores, dim=-1)
+        attn = self.attn_dropout(attn)
+
+        out = attn @ V  # (B, T, D)
+        out = self.out_proj(out)
+        out = self.resid_dropout(out)
+        return out
